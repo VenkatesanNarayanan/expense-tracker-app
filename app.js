@@ -108,6 +108,7 @@
       return await promise;
     } catch (err) {
       if (!err.silent) toast(err.message || String(err), true);
+      err.shown = true;
       throw err;
     } finally {
       if (--busyCount === 0) $('#loading').hidden = true;
@@ -896,8 +897,8 @@
 
   async function onSubmit(ev) {
     ev.preventDefault();
-    const save = $('#form-save');
-    save.disabled = true;
+    const saveBtn = $('#form-save');
+    saveBtn.disabled = true;
     try {
       let receiptUrl = state.editing ? state.editing.receiptUrl : '';
       if (form.removeReceipt && form.removeReceipt.checked) receiptUrl = '';
@@ -925,9 +926,10 @@
       resetForm();
       showView('entries');
     } catch (e) {
-      // busy() already showed the error
+      // busy() shows server errors; anything else would otherwise fail silently.
+      if (!e.shown && !e.silent) toast(e.message || String(e), true);
     } finally {
-      save.disabled = false;
+      saveBtn.disabled = false;
     }
   }
 
