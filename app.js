@@ -30,12 +30,31 @@
 
   // POSTs as text/plain so the browser skips the CORS preflight Apps Script can't answer.
   async function call(action, ...args) {
+    return (await send({ action: action, args: args })).data;
+  }
+
+  /**
+   * Runs a save and gets the tracker's updated list back in the same request
+   * (one round trip instead of two), then shows it.
+   */
+  async function save(action, ...args) {
+    const filters = serverFilters();
+    const key = state.trackerKey;
+    const body = await send({ action: action, args: args, refresh: [key, filters] });
+    if (body.list) {
+      store(listCacheKey(key, filters), JSON.stringify(body.list));
+      if (key === state.trackerKey) applyList(body.list);
+    }
+    return body.data;
+  }
+
+  async function send(req) {
     let res;
     try {
       res = await fetch(window.APP_CONFIG.apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: action, token: store(TOKEN_KEY), args: args }),
+        body: JSON.stringify(Object.assign({ token: store(TOKEN_KEY) }, req)),
       });
     } catch (e) {
       const err = new Error('No internet connection.');
@@ -51,7 +70,7 @@
       }
       throw err;
     }
-    return body.data;
+    return body;
   }
 
   /** Network first; on no connection fall back to the last saved copy. */
@@ -66,6 +85,18 @@
       if (!saved) throw err;
       $('#offline').hidden = false;
       return JSON.parse(saved);
+    }
+  }
+
+  /** Thin bar at the top while saved data is being refreshed in the background. */
+  let syncCount = 0;
+  async function syncing(promise) {
+    syncCount++;
+    $('#syncing').hidden = false;
+    try {
+      return await promise;
+    } finally {
+      if (--syncCount === 0) $('#syncing').hidden = true;
     }
   }
 
@@ -145,7 +176,23 @@
   async function start() {
     $('#login').hidden = true;
     $('#app').hidden = false;
-    state.boot = await busy(cachedCall('et.cache.boot', 'getBootstrap'));
+    // Show the saved setup at once and refresh it in the background.
+    const savedBoot = store('et.cache.boot');
+    if (savedBoot) {
+      state.boot = JSON.parse(savedBoot);
+      syncing(cachedCall('et.cache.boot', 'getBootstrap')).then(boot => {
+        const changed = JSON.stringify(boot) !== savedBoot;
+        state.boot = boot;
+        // Don't redraw under someone filling in a form; the change shows on the next launch.
+        if (changed && state.view !== 'form') setupTrackers().catch(() => {});
+      }).catch(() => {});
+    } else {
+      state.boot = await busy(cachedCall('et.cache.boot', 'getBootstrap'));
+    }
+    await setupTrackers();
+  }
+
+  async function setupTrackers() {
     $('#user-email').textContent = state.boot.user.email;
 
     if (!state.boot.trackers.length) {
@@ -252,15 +299,52 @@
 
   // The category filter is applied in the browser so the category breakdown can
   // still show every category (with the selected one highlighted).
+  function serverFilters() {
+    return Object.assign({}, state.filters, { category: '' });
+  }
+  function listCacheKey(trackerKey, filters) {
+    return 'et.cache.list.' + trackerKey + '.' + JSON.stringify(filters);
+  }
+
+  // Shows the saved copy straight away (if any) and refreshes it in the background;
+  // only a list never loaded before blocks the screen.
+  let loadSeq = 0;
   async function load() {
-    const serverFilters = Object.assign({}, state.filters, { category: '' });
-    const cacheKey = 'et.cache.list.' + state.trackerKey + '.' + JSON.stringify(serverFilters);
-    const res = await busy(cachedCall(cacheKey, 'listExpenses', state.trackerKey, serverFilters));
+    const seq = ++loadSeq;
+    const filters = serverFilters();
+    const key = state.trackerKey;
+    const cacheKey = listCacheKey(key, filters);
+    const saved = store(cacheKey);
+    if (saved) applyList(JSON.parse(saved));
+    const fetching = cachedCall(cacheKey, 'listExpenses', key, filters);
+    const res = await (saved ? syncing(fetching).catch(err => {
+      if (!err.silent) toast(err.message || String(err), true);
+      throw err;
+    }) : busy(fetching));
+    if (seq === loadSeq) applyList(res);
+  }
+
+  function applyList(res) {
     state.allExpenses = res.expenses;
     state.allPending = res.pending || [];
     state.vendors = res.vendors;
     $('#vendor-list').innerHTML = res.vendors.map(v => '<option value="' + esc(v) + '">').join('');
+    state.payers = res.payers || [];
+    renderPayerList();
     render();
+  }
+
+  /** "Paid by" suggestions: people in the Users tab plus names used before. */
+  function renderPayerList() {
+    const seen = {};
+    const names = ((state.boot && state.boot.people) || []).concat(state.payers || [])
+      .filter(n => n && !seen[n.toLowerCase()] && (seen[n.toLowerCase()] = true));
+    $('#payer-list').innerHTML = names.map(n => '<option value="' + esc(n) + '">').join('');
+  }
+
+  /** Default for "Paid by" on a new payment: the signed-in person. */
+  function me() {
+    return (state.boot && state.boot.user.name) || '';
   }
 
   // A bill's payments: its first payment (amount on the bill date) plus follow-ups.
@@ -408,8 +492,11 @@
       '<div class="entry-side">' +
         '<div class="entry-amount">' + esc(inr.format(p.amount)) + '</div>' +
         (p.paymentMode ? '<div>' + esc((PAYMENT_ICONS[p.paymentMode] || '') + ' ' + p.paymentMode) + '</div>' : '') +
-        '<div class="who"><span class="avatar">' + esc(String(p.addedBy || e.addedBy).charAt(0).toUpperCase()) + '</span>' +
-          esc(personLabel(p.addedBy || e.addedBy)) + '</div>' +
+        (p.paidBy
+          ? '<div class="who" title="Paid by"><span class="avatar">' + esc(p.paidBy.charAt(0).toUpperCase()) + '</span>' +
+              esc(p.paidBy === me() ? 'You' : p.paidBy) + '</div>'
+          : '<div class="who" title="Added by"><span class="avatar">' + esc(String(p.addedBy || e.addedBy).charAt(0).toUpperCase()) + '</span>' +
+              esc(personLabel(p.addedBy || e.addedBy)) + '</div>') +
       '</div>' +
     '</div>';
   }
@@ -503,6 +590,7 @@
     state.editing = null;
     form.reset();
     form.date.value = today();
+    form.paidBy.value = me();
     $('#form-title').textContent = 'Add expense';
     $('#current-receipt').hidden = true;
     $('#form-delete').hidden = true;
@@ -541,6 +629,7 @@
       '</option>'
     ).join('');
     pf.date.value = today();
+    pf.paidBy.value = me();
     onPayBillChange();
   }
 
@@ -558,16 +647,16 @@
     ev.preventDefault();
     const pf = $('#pay-bill-form');
     try {
-      await busy(call('addPayment', state.trackerKey, pf.bill.value, {
+      await busy(save('addPayment', state.trackerKey, pf.bill.value, {
         date: pf.date.value,
         amount: pf.amount.value,
         paymentMode: pf.paymentMode.value,
+        paidBy: pf.paidBy.value.trim(),
         note: pf.note.value.trim(),
       }));
       toast('Payment added');
       resetForm();
       showView('entries');
-      await load();
     } catch (e) { /* shown */ }
   }
 
@@ -588,6 +677,7 @@
     }
     form.category.value = lastCategory = e.category;
     form.paymentMode.value = e.paymentMode;
+    form.paidBy.value = e.paidBy || '';
     form.paidTo.value = e.paidTo;
     form.description.value = e.description;
     const cur = $('#current-receipt');
@@ -642,7 +732,8 @@
             '<div class="pay-main">' +
               '<div><b>' + esc(prettyDate(p.date)) + '</b>' + (p.initial ? ' <span class="muted small">· first payment</span>' : '') + '</div>' +
               '<div class="small muted">' +
-                esc([p.paymentMode && (PAYMENT_ICONS[p.paymentMode] || '') + ' ' + p.paymentMode, p.note].filter(Boolean).join(' · ') || '—') +
+                esc([p.paymentMode && (PAYMENT_ICONS[p.paymentMode] || '') + ' ' + p.paymentMode,
+                     p.paidBy && 'by ' + p.paidBy, p.note].filter(Boolean).join(' · ') || '—') +
               '</div>' +
             '</div>' +
             '<div class="pay-amt">' + esc(inr.format(p.amount)) + '</div>' +
@@ -670,6 +761,7 @@
     $$('#payments-list .pay-row').forEach(r => r.classList.remove('editing'));
     if (due > 0) {
       pf.date.value = today();
+      pf.paidBy.value = me();
       pf.amount.value = due;
       pf.amount.max = due;
     }
@@ -688,6 +780,7 @@
     pf.amount.value = p.amount;
     pf.amount.max = bill.totalAmount === '' ? '' : Math.round((bill.totalAmount - paidOf(bill) + p.amount) * 100) / 100;
     pf.paymentMode.value = p.paymentMode || '';
+    pf.paidBy.value = p.paidBy || '';
     pf.note.value = p.note || '';
     $('#pay-note-field').hidden = id === FIRST; // the first payment has no note
     $('#pay-form-title').textContent = id === FIRST ? 'Edit first payment' : 'Edit payment';
@@ -704,6 +797,7 @@
       date: pf.date.value,
       amount: pf.amount.value,
       paymentMode: pf.paymentMode.value,
+      paidBy: pf.paidBy.value.trim(),
       note: pf.note.value.trim(),
     };
     const bill = state.editing;
@@ -711,10 +805,11 @@
       let updated;
       if (state.editingPayment === FIRST) {
         // The first payment lives on the bill row: save the bill with the new date/amount/mode.
-        updated = await busy(call('updateExpense', state.trackerKey, bill.id, {
+        updated = await busy(save('updateExpense', state.trackerKey, bill.id, {
           date: pay.date,
           amount: pay.amount,
           paymentMode: pay.paymentMode,
+          paidBy: pay.paidBy,
           totalAmount: bill.totalAmount,
           category: bill.category,
           paidTo: bill.paidTo,
@@ -722,9 +817,9 @@
           receiptUrl: bill.receiptUrl,
         }));
       } else if (state.editingPayment) {
-        updated = await busy(call('updatePayment', state.trackerKey, state.editingPayment, pay));
+        updated = await busy(save('updatePayment', state.trackerKey, state.editingPayment, pay));
       } else {
-        updated = await busy(call('addPayment', state.trackerKey, bill.id, pay));
+        updated = await busy(save('addPayment', state.trackerKey, bill.id, pay));
       }
       afterPaymentChange(updated, state.editingPayment ? 'Payment updated' : 'Payment added');
     } catch (e) { /* shown */ }
@@ -740,8 +835,8 @@
                  'The bill stays; its balance due goes up by ' + inr.format(p.amount) + '.')) return;
     try {
       const updated = id === FIRST
-        ? await busy(call('deleteFirstPayment', state.trackerKey, bill.id))
-        : await busy(call('deletePayment', state.trackerKey, id));
+        ? await busy(save('deleteFirstPayment', state.trackerKey, bill.id))
+        : await busy(save('deletePayment', state.trackerKey, id));
       afterPaymentChange(updated, 'Payment deleted');
     } catch (e) { /* shown */ }
   }
@@ -753,11 +848,11 @@
     form.amount.value = bill.amount || '';
     form.totalAmount.value = bill.totalAmount === '' || bill.totalAmount == null ? '' : bill.totalAmount;
     form.paymentMode.value = bill.paymentMode;
+    form.paidBy.value = bill.paidBy || '';
     $('#amount-label').textContent = paymentsOf(bill).length > 1 ? 'First payment (₹)' : 'Paid now (₹)';
     renderPayments(bill);
     updateBalanceHint();
     toast(msg);
-    load().catch(() => {});
   }
 
   // ---------------------------------------------------------------- categories
@@ -815,20 +910,20 @@
         totalAmount: form.totalAmount.value,
         category: form.category.value,
         paymentMode: form.paymentMode.value,
+        paidBy: form.paidBy.value.trim(),
         paidTo: form.paidTo.value.trim(),
         description: form.description.value.trim(),
         receiptUrl: receiptUrl,
       };
       if (state.editing) {
-        await busy(call('updateExpense', state.trackerKey, state.editing.id, data));
+        await busy(save('updateExpense', state.trackerKey, state.editing.id, data));
         toast('Expense updated');
       } else {
-        await busy(call('addExpense', state.trackerKey, data));
+        await busy(save('addExpense', state.trackerKey, data));
         toast('Expense added');
       }
       resetForm();
       showView('entries');
-      await load();
     } catch (e) {
       // busy() already showed the error
     } finally {
@@ -844,11 +939,10 @@
     if (!confirm('Delete the WHOLE bill "' + name + '"' + (n > 1 ? ' and all ' + n + ' payments' : '') +
                  ' (' + inr.format(paidOf(e)) + ' paid)?\n\nTo remove a single payment, use its ✕ in the Payments list instead.')) return;
     try {
-      await busy(call('deleteExpense', state.trackerKey, id));
+      await busy(save('deleteExpense', state.trackerKey, id));
       toast('Expense deleted');
       resetForm();
       showView('entries');
-      await load();
     } catch (err) { /* shown */ }
   }
 
@@ -932,35 +1026,55 @@
 
   function renderReports() {
     const byMonth = new Map();
-    const byCat = new Map();
+    const byGroup = new Map();
+    const groupBy = $('#group-by').value;
     let total = 0;
+    let count = 0;
     state.expenses.forEach(e => {
       paymentsOf(e).filter(p => inRange(p.date)).forEach(p => {
         const m = p.date.slice(0, 7);
         const cur = byMonth.get(m) || { amount: 0, count: 0 };
         cur.amount += p.amount; cur.count++;
         byMonth.set(m, cur);
-        byCat.set(e.category, (byCat.get(e.category) || 0) + p.amount);
+        const g = groupKey(groupBy, e, p);
+        const gc = byGroup.get(g) || { amount: 0, count: 0 };
+        gc.amount += p.amount; gc.count++;
+        byGroup.set(g, gc);
         total += p.amount;
+        count++;
       });
     });
 
     const months = Array.from(byMonth.keys()).sort();
-    const cats = Array.from(byCat.entries()).sort((a, b) => b[1] - a[1]);
+    const groups = Array.from(byGroup.entries()).sort((a, b) => b[1].amount - a[1].amount);
 
     $('#month-table').innerHTML = months.slice().reverse().map(m =>
       '<tr><td>' + esc(prettyMonth(m)) + '</td><td class="num">' + esc(inr.format(byMonth.get(m).amount)) +
       '</td><td class="num">' + byMonth.get(m).count + '</td></tr>'
     ).join('') || '<tr><td colspan="3" class="muted">No data</td></tr>';
 
-    $('#category-table').innerHTML = cats.map(([c, v]) =>
-      '<tr><td>' + esc(c) + '</td><td class="num">' + esc(inr.format(v)) +
-      '</td><td class="num">' + (total ? Math.round((v / total) * 100) : 0) + '%</td></tr>'
-    ).join('') || '<tr><td colspan="3" class="muted">No data</td></tr>';
+    $('#group-head').textContent = $('#group-by').selectedOptions[0].textContent;
+    $('#group-table').innerHTML = (groups.map(([g, v]) =>
+      '<tr><td>' + esc(g) + '</td><td class="num">' + esc(inr.format(v.amount)) +
+      '</td><td class="num">' + v.count +
+      '</td><td class="num">' + (total ? Math.round((v.amount / total) * 100) : 0) + '%</td></tr>'
+    ).join('') || '<tr><td colspan="4" class="muted">No data</td></tr>') +
+      (groups.length > 1
+        ? '<tr class="total-row"><td><b>Total</b></td><td class="num"><b>' + esc(inr.format(total)) +
+          '</b></td><td class="num"><b>' + count + '</b></td><td class="num"></td></tr>'
+        : '');
 
     if (typeof Chart === 'undefined') return; // CDN blocked: tables still work
 
     drawBar('monthly', 'x', months.map(prettyMonth), months.map(m => byMonth.get(m).amount));
+  }
+
+  /** Report group for one payment. Category and Paid to belong to the bill; mode and payer to the payment. */
+  function groupKey(groupBy, e, p) {
+    if (groupBy === 'paymentMode') return p.paymentMode || 'Not set';
+    if (groupBy === 'paidTo') return e.paidTo || 'Not set';
+    if (groupBy === 'paidBy') return p.paidBy || 'Not set';
+    return e.category || 'Not set';
   }
 
   function drawBar(id, indexAxis, labels, values) {
@@ -1004,6 +1118,12 @@
 
   function bindEvents() {
     $('#tracker-select').addEventListener('change', ev => switchTracker(ev.target.value));
+    $('#group-by').addEventListener('change', () => {
+      store('et.groupBy', $('#group-by').value);
+      renderReports();
+    });
+    const savedGroup = store('et.groupBy');
+    if (savedGroup && $('#group-by').querySelector('option[value="' + savedGroup + '"]')) $('#group-by').value = savedGroup;
     $('#signout').addEventListener('click', () => { toggleAccountMenu(false); logout(); });
     $('#brand').addEventListener('click', ev => { ev.stopPropagation(); toggleAccountMenu(); });
     document.addEventListener('click', ev => {

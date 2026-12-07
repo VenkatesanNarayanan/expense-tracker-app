@@ -144,6 +144,7 @@
             <label>Date <input type="date" name="date" required></label>
             <label>Amount (₹) <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
             <label class="span2">Payment mode <select name="paymentMode"></select></label>
+            <label class="span2">Paid by <input type="text" name="paidBy" list="payer-list" maxlength="60" placeholder="Who paid"></label>
             <label class="span2">Note <input type="text" name="note" maxlength="200" placeholder="Optional, e.g. 2nd installment"></label>
           </div>
           <div class="actions">
@@ -170,6 +171,7 @@
             </label>
             <div id="balance-hint" class="span2 balance-hint" hidden></div>
             <label class="span2">Payment mode <select name="paymentMode"></select></label>
+            <label class="span2">Paid by <input type="text" name="paidBy" list="payer-list" maxlength="60" placeholder="Who paid"></label>
             <label class="span2">Paid to <input type="text" name="paidTo" list="vendor-list" placeholder="Vendor, shop or person"></label>
             <label class="span2">Description <textarea name="description" rows="2" placeholder="e.g. 50 bags OPC 53 grade"></textarea></label>
             <label class="span2">Receipt (photo or PDF)
@@ -197,6 +199,7 @@
               <label>Date <input type="date" name="date" required></label>
               <label>Amount (₹) <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
               <label class="span2">Payment mode <select name="paymentMode"></select></label>
+              <label class="span2">Paid by <input type="text" name="paidBy" list="payer-list" maxlength="60" placeholder="Who paid"></label>
               <label class="span2" id="pay-note-field">Note <input type="text" name="note" maxlength="200" placeholder="Optional, e.g. 2nd installment"></label>
             </div>
             <div class="actions">
@@ -215,10 +218,18 @@
           <div class="chart-box"><canvas id="chart-monthly" aria-label="Monthly spend bar chart" role="img"></canvas></div>
         </div>
         <div class="card">
-          <h2>By category</h2>
+          <div class="card-head">
+            <h2>Group by</h2>
+            <select id="group-by" class="group-by" aria-label="Group payments by">
+              <option value="category">Category</option>
+              <option value="paymentMode">Payment mode</option>
+              <option value="paidTo">Paid to</option>
+              <option value="paidBy">Paid by</option>
+            </select>
+          </div>
           <table class="totals">
-            <thead><tr><th>Category</th><th class="num">Amount</th><th class="num">Share</th></tr></thead>
-            <tbody id="category-table"></tbody>
+            <thead><tr><th id="group-head">Category</th><th class="num">Amount</th><th class="num">Payments</th><th class="num">Share</th></tr></thead>
+            <tbody id="group-table"></tbody>
           </table>
         </div>
         <div class="card">
@@ -231,6 +242,7 @@
       </section>
 
       <datalist id="vendor-list"></datalist>
+      <datalist id="payer-list"></datalist>
     </main>
 
     <button type="button" id="fab" class="fab" aria-label="Add expense" title="Add expense">
@@ -241,6 +253,7 @@
     </div>
 
     <div id="toast" class="toast" role="status" hidden></div>
+    <div id="syncing" class="syncing" hidden></div>
     <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
