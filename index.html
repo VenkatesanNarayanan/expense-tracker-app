@@ -224,14 +224,17 @@
               <option value="paidBy">Paid by</option>
             </select>
           </div>
+          <nav id="chart-mode" class="view-tabs chart-mode" aria-label="Chart">
+            <button type="button" data-chart="totals" class="active">Totals</button>
+            <button type="button" data-chart="monthly">By month</button>
+          </nav>
+          <div class="chart-box" id="group-chart-box">
+            <canvas id="chart-group" aria-label="Spend by group bar chart" role="img"></canvas>
+          </div>
           <table class="totals">
             <thead><tr><th id="group-head">Category</th><th class="num">Amount</th><th class="num">Payments</th><th class="num">Share</th></tr></thead>
             <tbody id="group-table"></tbody>
           </table>
-        </div>
-        <div class="card">
-          <h2 id="monthly-title">Monthly spend</h2>
-          <div class="chart-box"><canvas id="chart-monthly" aria-label="Monthly spend bar chart" role="img"></canvas></div>
         </div>
         <div class="card">
           <h2>By month</h2>

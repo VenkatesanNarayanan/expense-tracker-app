@@ -231,6 +231,8 @@
   table.totals .num { text-align: right; font-variant-numeric: tabular-nums; }
   table.totals .total-row td { border-bottom: 0; }
   select.group-by { width: auto; padding: 6px 10px; font-size: 14px; }
+  .chart-mode { margin: 12px 0; }
+  .chart-mode button { padding: 6px 8px; font-size: 13px; }
 
   .toast {
     position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);

@@ -1090,9 +1090,24 @@
 
     if (typeof Chart === 'undefined') return; // CDN blocked: tables still work
 
+    const mode = chartMode();
+    $$('#chart-mode button').forEach(b => b.classList.toggle('active', b.dataset.chart === mode));
+    const box = $('#group-chart-box');
+
+    if (mode === 'totals') {
+      // One bar per group, biggest first; past 12 the rest are summed as "Other".
+      const shown = groups.length > 12 ? groups.slice(0, 11) : groups;
+      const rows = shown.map(([g, v]) => [g, v.amount]);
+      if (groups.length > shown.length) {
+        rows.push(['Other', groups.slice(shown.length).reduce((s, [, v]) => s + v.amount, 0)]);
+      }
+      box.style.height = Math.max(120, rows.length * 34 + 40) + 'px';
+      drawTotals('group', rows.map(r => r[0]), rows.map(r => r[1]), total);
+      return;
+    }
+
     // Monthly bars split by the chosen group: the five biggest, the rest as "Other".
-    const groupLabel = $('#group-by').selectedOptions[0].textContent.toLowerCase();
-    $('#monthly-title').textContent = 'Monthly spend by ' + groupLabel;
+    box.style.height = '';
     const top = groups.slice(0, groups.length > 6 ? 5 : 6).map(([g]) => g);
     const series = top.map((g, i) => ({
       label: g,
@@ -1110,7 +1125,65 @@
         }),
       });
     }
-    drawStacked('monthly', months.map(prettyMonth), series);
+    drawStacked('group', months.map(prettyMonth), series);
+  }
+
+  function chartMode() {
+    return store('et.chartMode') === 'monthly' ? 'monthly' : 'totals';
+  }
+
+  /** Horizontal bars, one per group, with the amount in the tooltip. */
+  function drawTotals(id, labels, values, total) {
+    if (state.charts[id]) state.charts[id].destroy();
+    const ink = cssVar('--text-2');
+    const grid = cssVar('--grid');
+    state.charts[id] = new Chart(document.getElementById('chart-' + id), {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{
+          data: values,
+          backgroundColor: cssVar('--series-1'),
+          borderRadius: 4,
+          borderSkipped: 'start',
+          maxBarThickness: 22,
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: ctx => ' ' + inr.format(ctx.parsed.x) +
+                (total ? ' · ' + Math.round((ctx.parsed.x / total) * 100) + '%' : ''),
+            },
+          },
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            grid: { color: grid },
+            border: { display: false },
+            ticks: { color: ink, maxTicksLimit: 5, callback: v => '₹' + inrShort.format(v) },
+          },
+          y: {
+            grid: { display: false },
+            border: { color: grid },
+            ticks: {
+              color: ink,
+              callback: function (v) {
+                const s = this.getLabelForValue(v);
+                return s.length > 16 ? s.slice(0, 15) + '…' : s;
+              },
+            },
+          },
+        },
+      },
+    });
   }
 
   function drawStacked(id, labels, series) {
@@ -1179,6 +1252,10 @@
       state.filters.paidBy = $('#f-paidby').value;
       render();
     });
+    $$('#chart-mode button').forEach(b => b.addEventListener('click', () => {
+      store('et.chartMode', b.dataset.chart);
+      renderReports();
+    }));
     $('#group-by').addEventListener('change', () => {
       store('et.groupBy', $('#group-by').value);
       renderReports();
