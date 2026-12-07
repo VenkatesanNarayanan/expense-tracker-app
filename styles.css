@@ -12,6 +12,11 @@
     --accent-ink: #ffffff;
     --danger: #d03b3b;
     --series-1: #2a78d6;
+    --series-2: #e07b39;
+    --series-3: #2f9e6e;
+    --series-4: #a35dc4;
+    --series-5: #c9a227;
+    --series-other: #b4b2aa;
   }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
@@ -26,6 +31,11 @@
       --grid: #2c2c2a;
       --accent: #3987e5;
       --series-1: #3987e5;
+      --series-2: #ec8a4a;
+      --series-3: #3fb27f;
+      --series-4: #b673d6;
+      --series-5: #d6b23a;
+      --series-other: #5f5e59;
     }
     :root:not([data-theme="light"]) .due,
     :root:not([data-theme="light"]) .bill-text .due,
@@ -214,7 +224,7 @@
   }
   .empty { text-align: center; padding: 40px 0; color: var(--muted); }
 
-  .chart-box { position: relative; height: 240px; }
+  .chart-box { position: relative; height: 280px; }
   table.totals { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
   table.totals th, table.totals td { padding: 8px 4px; border-bottom: 1px solid var(--grid); text-align: left; }
   table.totals th { color: var(--muted); font-weight: 500; font-size: 12px; }

@@ -4,7 +4,7 @@
   const state = {
     boot: null,
     trackerKey: null,
-    filters: { from: '', to: '', category: '', vendor: '', q: '' },
+    filters: { from: '', to: '', category: '', vendor: '', q: '', paidBy: '' },
     allExpenses: [],
     allPending: [],
     expenses: [],
@@ -301,7 +301,8 @@
   // The category filter is applied in the browser so the category breakdown can
   // still show every category (with the selected one highlighted).
   function serverFilters() {
-    return Object.assign({}, state.filters, { category: '' });
+    // Category and Paid by are applied in the browser (Paid by is per payment).
+    return { from: state.filters.from, to: state.filters.to, vendor: state.filters.vendor, q: state.filters.q };
   }
   function listCacheKey(trackerKey, filters) {
     return 'et.cache.list.' + trackerKey + '.' + JSON.stringify(filters);
@@ -341,6 +342,14 @@
     const names = ((state.boot && state.boot.people) || []).concat(state.payers || [])
       .filter(n => n && !seen[n.toLowerCase()] && (seen[n.toLowerCase()] = true));
     $('#payer-list').innerHTML = names.map(n => '<option value="' + esc(n) + '">').join('');
+    const sel = $('#f-paidby');
+    const keep = state.filters.paidBy;
+    const opts = (state.payers || []).slice();
+    if (keep && keep !== NOT_SET && !opts.some(n => n.toLowerCase() === keep.toLowerCase())) opts.push(keep);
+    sel.innerHTML = '<option value="">All</option>' +
+      opts.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
+      '<option value="' + NOT_SET + '">Not set</option>';
+    sel.value = keep;
   }
 
   /** Default for "Paid by" on a new payment: the signed-in person. */
@@ -361,9 +370,16 @@
     return (!f.from || date >= f.from) && (!f.to || date <= f.to);
   }
 
-  /** Money actually paid on this bill within the current date filter. */
+  /** A payment counts if it is in the date range and (when filtered) paid by that person. */
+  function counted(p) {
+    const who = state.filters.paidBy;
+    return inRange(p.date) && (!who || (who === NOT_SET ? !p.paidBy : String(p.paidBy || '').toLowerCase() === who.toLowerCase()));
+  }
+  const NOT_SET = '__none__'; // "Paid by" filter value for payments with no payer
+
+  /** Money actually paid on this bill within the current filters. */
   function paidInRange(e) {
-    return paymentsOf(e).filter(p => inRange(p.date)).reduce((s, p) => s + p.amount, 0);
+    return paymentsOf(e).filter(counted).reduce((s, p) => s + p.amount, 0);
   }
 
   function render() {
@@ -418,8 +434,9 @@
       : f.to ? 'Until ' + fmt(f.to)
       : 'All time';
     if (f.category) $('#period').textContent += ' · ' + f.category;
+    if (f.paidBy) $('#period').textContent += ' · paid by ' + (f.paidBy === NOT_SET ? 'not set' : f.paidBy);
 
-    const active = [f.from || f.to, f.category, f.vendor, f.q].filter(Boolean).length;
+    const active = [f.from || f.to, f.category, f.vendor, f.q, f.paidBy].filter(Boolean).length;
     const badge = $('#filter-badge');
     badge.hidden = !active;
     badge.textContent = active + ' active';
@@ -435,7 +452,7 @@
         paidSoFar += p.amount;
         // Balance left right after this payment (payments are oldest first).
         const dueAfter = Math.max(0, Math.round((totalOf(bill) - paidSoFar) * 100) / 100);
-        if (inRange(p.date)) items.push({ bill: bill, pay: p, n: i + 1, of: pays.length, dueAfter: dueAfter });
+        if (counted(p)) items.push({ bill: bill, pay: p, n: i + 1, of: pays.length, dueAfter: dueAfter });
       });
     });
     return items.sort((a, b) => b.pay.date.localeCompare(a.pay.date) || b.n - a.n);
@@ -1002,6 +1019,7 @@
       category: $('#f-category').value,
       vendor: $('#f-vendor').value.trim(),
       q: $('#f-q').value.trim(),
+      paidBy: $('#f-paidby').value,
     };
   }
 
@@ -1029,16 +1047,20 @@
   function renderReports() {
     const byMonth = new Map();
     const byGroup = new Map();
+    const byMonthGroup = new Map();
     const groupBy = $('#group-by').value;
     let total = 0;
     let count = 0;
     state.expenses.forEach(e => {
-      paymentsOf(e).filter(p => inRange(p.date)).forEach(p => {
+      paymentsOf(e).filter(counted).forEach(p => {
         const m = p.date.slice(0, 7);
         const cur = byMonth.get(m) || { amount: 0, count: 0 };
         cur.amount += p.amount; cur.count++;
         byMonth.set(m, cur);
         const g = groupKey(groupBy, e, p);
+        const mg = byMonthGroup.get(m) || new Map();
+        mg.set(g, (mg.get(g) || 0) + p.amount);
+        byMonthGroup.set(m, mg);
         const gc = byGroup.get(g) || { amount: 0, count: 0 };
         gc.amount += p.amount; gc.count++;
         byGroup.set(g, gc);
@@ -1068,7 +1090,77 @@
 
     if (typeof Chart === 'undefined') return; // CDN blocked: tables still work
 
-    drawBar('monthly', 'x', months.map(prettyMonth), months.map(m => byMonth.get(m).amount));
+    // Monthly bars split by the chosen group: the five biggest, the rest as "Other".
+    const groupLabel = $('#group-by').selectedOptions[0].textContent.toLowerCase();
+    $('#monthly-title').textContent = 'Monthly spend by ' + groupLabel;
+    const top = groups.slice(0, groups.length > 6 ? 5 : 6).map(([g]) => g);
+    const series = top.map((g, i) => ({
+      label: g,
+      color: cssVar('--series-' + (i + 1)) || cssVar('--series-other'),
+      values: months.map(m => byMonthGroup.get(m).get(g) || 0),
+    }));
+    if (groups.length > top.length) {
+      series.push({
+        label: 'Other',
+        color: cssVar('--series-other'),
+        values: months.map(m => {
+          let v = 0;
+          byMonthGroup.get(m).forEach((amt, g) => { if (top.indexOf(g) === -1) v += amt; });
+          return v;
+        }),
+      });
+    }
+    drawStacked('monthly', months.map(prettyMonth), series);
+  }
+
+  function drawStacked(id, labels, series) {
+    if (state.charts[id]) state.charts[id].destroy();
+    const ink = cssVar('--text-2');
+    const grid = cssVar('--grid');
+    state.charts[id] = new Chart(document.getElementById('chart-' + id), {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: series.map(s => ({
+          label: s.label,
+          data: s.values,
+          backgroundColor: s.color,
+          borderColor: cssVar('--surface'),
+          borderWidth: { top: 1 },
+          maxBarThickness: 28,
+        })),
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: {
+            display: series.length > 1,
+            position: 'bottom',
+            labels: { color: ink, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded' },
+          },
+          tooltip: {
+            mode: 'index',
+            filter: item => item.parsed.y > 0,
+            callbacks: {
+              label: ctx => ' ' + ctx.dataset.label + ': ' + inr.format(ctx.parsed.y),
+              footer: items => 'Total: ' + inr.format(items.reduce((s, it) => s + it.parsed.y, 0)),
+            },
+          },
+        },
+        scales: {
+          x: { stacked: true, grid: { display: false }, border: { color: grid }, ticks: { color: ink } },
+          y: {
+            stacked: true,
+            beginAtZero: true,
+            grid: { color: grid },
+            border: { display: false },
+            ticks: { color: ink, callback: v => '₹' + inrShort.format(v) },
+          },
+        },
+      },
+    });
   }
 
   /** Report group for one payment. Category and Paid to belong to the bill; mode and payer to the payment. */
@@ -1079,47 +1171,14 @@
     return e.category || 'Not set';
   }
 
-  function drawBar(id, indexAxis, labels, values) {
-    if (state.charts[id]) state.charts[id].destroy();
-    const ink = cssVar('--text-2');
-    const grid = cssVar('--grid');
-    const valueAxis = {
-      beginAtZero: true,
-      grid: { color: grid },
-      border: { display: false },
-      ticks: { color: ink, callback: v => '₹' + inrShort.format(v) },
-    };
-    const catAxis = { grid: { display: false }, border: { color: grid }, ticks: { color: ink } };
-    state.charts[id] = new Chart(document.getElementById('chart-' + id), {
-      type: 'bar',
-      data: {
-        labels: labels,
-        datasets: [{
-          data: values,
-          backgroundColor: cssVar('--series-1'),
-          borderRadius: 4,
-          borderSkipped: 'start',
-          maxBarThickness: 28,
-        }],
-      },
-      options: {
-        indexAxis: indexAxis,
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: { callbacks: { label: ctx => inr.format(ctx.parsed[indexAxis === 'x' ? 'y' : 'x']) } },
-        },
-        scales: indexAxis === 'x' ? { x: catAxis, y: valueAxis } : { x: valueAxis, y: catAxis },
-      },
-    });
-  }
-
   // ---------------------------------------------------------------- events
 
   function bindEvents() {
     $('#tracker-select').addEventListener('change', ev => switchTracker(ev.target.value));
+    $('#f-paidby').addEventListener('change', () => {
+      state.filters.paidBy = $('#f-paidby').value;
+      render();
+    });
     $('#group-by').addEventListener('change', () => {
       store('et.groupBy', $('#group-by').value);
       renderReports();
@@ -1190,7 +1249,7 @@
     $('#f-apply').addEventListener('click', () => { readFilters(); load(); });
     $('#f-q').addEventListener('keydown', ev => { if (ev.key === 'Enter') { readFilters(); load(); } });
     $('#f-reset').addEventListener('click', () => {
-      ['#f-from', '#f-to', '#f-category', '#f-vendor', '#f-q'].forEach(s => { $(s).value = ''; });
+      ['#f-from', '#f-to', '#f-category', '#f-vendor', '#f-q', '#f-paidby'].forEach(s => { $(s).value = ''; });
       readFilters();
       load();
     });

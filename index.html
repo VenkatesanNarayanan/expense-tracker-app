@@ -93,6 +93,7 @@
           <label>To <input type="date" id="f-to"></label>
           <label>Category <select id="f-category"></select></label>
           <label>Paid to <input type="text" id="f-vendor" list="vendor-list" placeholder="Any"></label>
+          <label>Paid by <select id="f-paidby"><option value="">All</option></select></label>
           <label class="span2">Search <input type="search" id="f-q" placeholder="Description, vendor…"></label>
         </div>
         <div class="actions">
@@ -214,10 +215,6 @@
       <!-- Reports -->
       <section id="view-reports" class="view" hidden>
         <div class="card">
-          <h2>Monthly spend</h2>
-          <div class="chart-box"><canvas id="chart-monthly" aria-label="Monthly spend bar chart" role="img"></canvas></div>
-        </div>
-        <div class="card">
           <div class="card-head">
             <h2>Group by</h2>
             <select id="group-by" class="group-by" aria-label="Group payments by">
@@ -231,6 +228,10 @@
             <thead><tr><th id="group-head">Category</th><th class="num">Amount</th><th class="num">Payments</th><th class="num">Share</th></tr></thead>
             <tbody id="group-table"></tbody>
           </table>
+        </div>
+        <div class="card">
+          <h2 id="monthly-title">Monthly spend</h2>
+          <div class="chart-box"><canvas id="chart-monthly" aria-label="Monthly spend bar chart" role="img"></canvas></div>
         </div>
         <div class="card">
           <h2>By month</h2>
